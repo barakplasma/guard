@@ -19,6 +19,7 @@
     "@mui/material": "^9.2.0",
     "ics": "^3.12.0",
     "lz-string": "^1.5.0",
+    "minizinc": "4.5.2",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-router-dom": "^7.18.2",
