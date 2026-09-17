@@ -2,6 +2,7 @@ export const PROJECT_SCHEMA_VERSION = 1;
 export const MAX_SOURCE_BYTES = 256 * 1024;
 
 const BUNDLED_SOLVERS = new Set(['gecode']);
+const BUNDLED_INCLUDES = new Set(['globals.mzn']);
 const textEncoder = new TextEncoder();
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -19,9 +20,10 @@ function validateSource(path, source) {
   assertProject(typeof source === 'string' && source.length > 0, `${path} source is required`);
   assertProject(textEncoder.encode(source).byteLength <= MAX_SOURCE_BYTES, `${path} source size exceeds ${MAX_SOURCE_BYTES} bytes`);
 
-  for (const match of source.matchAll(/\binclude\s+"([^"]+)"/g)) {
+  return [...source.matchAll(/\binclude\s+"([^"]+)"/g)].map((match) => {
     assertVirtualPath(match[1], 'include');
-  }
+    return match[1];
+  });
 }
 
 function parseInput(input, label = 'input') {
@@ -57,11 +59,13 @@ export function parseProject(value) {
   assertProject(isObject(value.files) && Object.keys(value.files).length > 0, 'files are required');
 
   const files = {};
+  const includes = [];
   for (const [path, source] of Object.entries(value.files)) {
     assertVirtualPath(path, 'source');
-    validateSource(path, source);
+    includes.push(...validateSource(path, source));
     files[path] = source;
   }
+  for (const include of includes) assertProject(Object.hasOwn(files, include) || BUNDLED_INCLUDES.has(include), `include ${include} is not supplied`);
 
   assertProject(value.schemaVersion === PROJECT_SCHEMA_VERSION, `schema version must be ${PROJECT_SCHEMA_VERSION}`);
   assertVirtualPath(value.entry, 'entry');

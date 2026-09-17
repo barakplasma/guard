@@ -39,18 +39,26 @@ function prepareNightRestInput(input) {
   for (let index = 1; index < segments.length; index += 1) {
     if (segments[index - 1].end > segments[index].start) throw new TypeError('Invalid night-rest input: segments overlap');
   }
+  const completeSegments = [];
+  let cursor = data.nightStart;
+  for (const segment of segments) {
+    if (cursor < segment.start) completeSegments.push({ start: cursor, end: segment.start, available: true, missionId: null, sleepable: false });
+    completeSegments.push(segment);
+    cursor = segment.end;
+  }
+  if (cursor < data.nightEnd) completeSegments.push({ start: cursor, end: data.nightEnd, available: true, missionId: null, sleepable: false });
 
   return {
     format: 'json',
     value: JSON.stringify({
       nightStart: data.nightStart,
       nightEnd: data.nightEnd,
-      segmentCount: segments.length,
-      starts: segments.map(({ start }) => start),
-      ends: segments.map(({ end }) => end),
-      available: segments.map(({ available }) => available),
-      missionIds: segments.map(({ missionId }) => missionId === null ? 0 : missionIds.get(missionId)),
-      sleepable: segments.map(({ sleepable }) => sleepable),
+      segmentCount: completeSegments.length,
+      starts: completeSegments.map(({ start }) => start),
+      ends: completeSegments.map(({ end }) => end),
+      available: completeSegments.map(({ available }) => available),
+      missionIds: completeSegments.map(({ missionId }) => missionId === null ? 0 : missionIds.get(missionId)),
+      sleepable: completeSegments.map(({ sleepable }) => sleepable),
     }),
   };
 }

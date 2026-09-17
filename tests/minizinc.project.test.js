@@ -34,3 +34,17 @@ test('rejects paths and malformed input before the project can run', () => {
   assert.throws(() => parseProject({ ...project(), input: { format: 'json', value: '{' } }), /input/i);
   assert.throws(() => parseProject({ ...project(), solver: 'remote' }), /solver/i);
 });
+
+test('contains includes within the supplied virtual project files', () => {
+  assert.throws(
+    () => parseProject({ ...project(), files: { 'main.mzn': 'include "local-file.mzn"; solve satisfy;' } }),
+    /include/i,
+  );
+  assert.doesNotThrow(() => parseProject({
+    ...project(),
+    files: {
+      'main.mzn': 'include "local-file.mzn"; solve satisfy;',
+      'local-file.mzn': 'int: local = 1;',
+    },
+  }));
+});

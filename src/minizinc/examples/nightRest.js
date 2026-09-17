@@ -1,6 +1,11 @@
-const input = (segments, nightStart = 0, nightEnd = 540) => ({
+const NIGHT_START = 20 * 60;
+const input = (segments, nightStart = 0, nightEnd = 900) => ({
   format: 'json',
-  value: JSON.stringify({ nightStart, nightEnd, segments }),
+  value: JSON.stringify({
+    nightStart: NIGHT_START + nightStart,
+    nightEnd: NIGHT_START + nightEnd,
+    segments: segments.map((segment) => ({ ...segment, start: NIGHT_START + segment.start, end: NIGHT_START + segment.end })),
+  }),
 });
 
 const rest = (start, end, available = true) => ({ start, end, available, missionId: null, sleepable: false });
@@ -9,7 +14,7 @@ const duty = (start, end, missionId, sleepable = false) => ({ start, end, availa
 export const nightRestCases = [
   {
     name: 'four hours rest, one hour duty, four hours rest',
-    input: input([rest(0, 240), duty(240, 300, 'gate'), rest(300, 540)]),
+    input: input([rest(0, 240), duty(240, 300, 'gate'), rest(300, 540), rest(540, 900, false)]),
     expectedStatus: 'SUCCESS',
     expected: { totalRestMinutes: 480, awakeEpisodeCount: 1, maxAwakeEpisodeMinutes: 60, wakeUpCount: 1, goodNight: true },
   },
@@ -39,9 +44,9 @@ export const nightRestCases = [
   },
   {
     name: 'sleepable on-call duty counts as rest',
-    input: input([duty(0, 540, 'on-call', true)]),
+    input: input([duty(0, 900, 'on-call', true)]),
     expectedStatus: 'SUCCESS',
-    expected: { totalRestMinutes: 540, awakeEpisodeCount: 0, maxAwakeEpisodeMinutes: 0, wakeUpCount: 0, goodNight: true },
+    expected: { totalRestMinutes: 900, awakeEpisodeCount: 0, maxAwakeEpisodeMinutes: 0, wakeUpCount: 0, goodNight: true },
   },
   {
     name: 'an eight-hour window with duty misses the total-rest target',
@@ -63,9 +68,9 @@ export const nightRestCases = [
   },
   {
     name: 'off-grid 30-minute duty preserves exact minutes after clipping',
-    input: input([rest(-30, 15), duty(15, 45, 'gate'), rest(45, 570)], 0, 540),
+    input: input([rest(-30, 15), duty(15, 45, 'gate'), rest(45, 930)]),
     expectedStatus: 'SUCCESS',
-    expected: { totalRestMinutes: 510, awakeEpisodeCount: 1, maxAwakeEpisodeMinutes: 30, wakeUpCount: 1, goodNight: true },
+    expected: { totalRestMinutes: 870, awakeEpisodeCount: 1, maxAwakeEpisodeMinutes: 30, wakeUpCount: 1, goodNight: true },
   },
 ];
 
@@ -85,10 +90,10 @@ array[1..segmentCount] of bool: sleepable;
 
 array[1..segmentCount] of var bool: awake = [available[i] /\\ missionIds[i] > 0 /\\ not sleepable[i] | i in 1..segmentCount];
 array[1..segmentCount] of var bool: rest = [available[i] /\\ not awake[i] | i in 1..segmentCount];
-array[1..segmentCount] of var bool: episodeStart = [if i = 1 then awake[i] else awake[i] /\\ not awake[i - 1] endif | i in 1..segmentCount];
+array[1..segmentCount] of var bool: episodeStart = [if i = 1 then awake[i] else awake[i] /\\ (not awake[i - 1] \\/ starts[i] != ends[i - 1]) endif | i in 1..segmentCount];
 array[1..segmentCount] of var bool: wakeUp = [if i = 1 then false else episodeStart[i] /\\ rest[i - 1] endif | i in 1..segmentCount];
 array[1..segmentCount] of var 0..(nightEnd - nightStart): awakeRun;
-constraint forall(i in 1..segmentCount)(awakeRun[i] = if awake[i] then ends[i] - starts[i] + (if i = 1 then 0 else awakeRun[i - 1] endif) else 0 endif);
+constraint forall(i in 1..segmentCount)(awakeRun[i] = if awake[i] then ends[i] - starts[i] + (if i = 1 \\/ starts[i] != ends[i - 1] \\/ not awake[i - 1] then 0 else awakeRun[i - 1] endif) else 0 endif);
 
 var int: totalRestMinutes = sum(i in 1..segmentCount)(if rest[i] then ends[i] - starts[i] else 0 endif);
 var int: awakeEpisodeCount = sum(i in 1..segmentCount)(bool2int(episodeStart[i]));
