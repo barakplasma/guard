@@ -129,42 +129,56 @@ export function createBrowserRunner({ createWorker = createDefaultWorker, onMess
   let active = null;
   let nextRunId = 0;
 
-  const stop = () => {
-    if (!active) return;
-    worker.terminate();
+  const resetWorker = () => {
+    worker?.terminate();
+    worker = null;
+  };
+
+  const finish = (runId, result) => {
+    if (active?.runId !== runId) return;
     const { resolve } = active;
     active = null;
-    worker = null;
-    resolve({ status: 'CANCELLED', solution: null });
+    resolve(result);
+  };
+
+  const ensureWorker = () => {
+    if (worker) return;
+    worker = createWorker();
+    worker.addEventListener('message', ({ data }) => {
+      let message;
+      try {
+        message = parseWorkerMessage(data);
+      } catch {
+        return;
+      }
+      if (message.runId !== active?.runId) return;
+      onMessage?.(message);
+      if (message.type === 'fatal') {
+        finish(message.runId, { status: 'ERROR', solution: null, message: message.message });
+        resetWorker();
+      }
+      if (message.type === 'event' && message.event.type === 'result') finish(message.runId, { status: message.event.status, solution: message.event.solution ?? null });
+    });
+    worker.addEventListener('error', () => {
+      finish(active?.runId, { status: 'ERROR', solution: null, message: 'MiniZinc worker failed' });
+      resetWorker();
+    });
+  };
+
+  const stop = () => {
+    const runId = active?.runId;
+    resetWorker();
+    if (runId) finish(runId, { status: 'CANCELLED', solution: null });
   };
 
   const run = (project, input = project?.input, solver = project?.solver) => {
     const parsedProject = parseProject({ ...project, input, solver });
-    stop();
+    if (active) stop();
     const runId = ++nextRunId;
-    worker = createWorker();
+    ensureWorker();
 
     return new Promise((resolve) => {
       active = { runId, resolve };
-      const finish = (result) => {
-        if (active?.runId !== runId) return;
-        active = null;
-        worker = null;
-        resolve(result);
-      };
-      worker.addEventListener('message', ({ data }) => {
-        let message;
-        try {
-          message = parseWorkerMessage(data);
-        } catch {
-          return;
-        }
-        if (message.runId !== runId) return;
-        onMessage?.(message);
-        if (message.type === 'fatal') finish({ status: 'ERROR', solution: null, message: message.message });
-        if (message.type === 'event' && message.event.type === 'result') finish({ status: message.event.status, solution: message.event.solution ?? null });
-      });
-      worker.addEventListener('error', () => finish({ status: 'ERROR', solution: null, message: 'MiniZinc worker failed' }));
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Dedicated workers do not accept a target origin.
       worker.postMessage({ type: 'run', runId, project: parsedProject, input: parsedProject.input, solver: parsedProject.solver });
     });

@@ -7,7 +7,7 @@
   the revision and clears output; stale worker messages are ignored.
 - `src/minizinc/run.js` retains Task 1's direct `runProject` contract, adds
   event forwarding for the worker, and exposes `createBrowserRunner()`. Stop
-  terminates the active worker and the next run constructs a new one.
+  terminates the worker; successful runs reuse one idle, lazily-created worker.
 - `src/minizinc/worker.js` validates each received run again, lazily initialises
   MiniZinc with the packaged worker/WASM/data assets on its first run, writes
   only validated virtual project files through the MiniZinc `Model`, and sends
@@ -52,3 +52,24 @@ in the task handoff; recording it here would change it during the report amend).
 - The production build contains a worker entry before the UI imports it so
   offline precaching is testable now; Task 3 should not add a second runtime or
   initialise MiniZinc at app load.
+
+## Fix round 1: runner lifecycle and deferred browser assertion
+
+- `createBrowserRunner()` now keeps its successful idle worker. A run replaces
+  only an active run; Stop, a worker error, or a fatal worker message terminates
+  and discards it before a later run creates a replacement.
+- Added regressions for two successful runs using one worker, idle Stop
+  terminating it, and an oversized structured event setting `eventsTruncated`
+  without retaining bytes.
+- The deferred real-WASM test now waits for both `SUCCESS` and the final
+  `"goodNight":true` result, so visibility while a run is still active cannot
+  satisfy it.
+- RED: `node --test tests/minizinc.worker.test.js` waited for the second run
+  because the old runner created worker 2 while the first worker received the
+  test result; the command was stopped by its 30-second command timeout.
+- GREEN: `node --test tests/minizinc.worker.test.js` passes after retaining the
+  idle worker.
+- Final: `npm test` (42 pass), `npm run lint` (clean), and `npm run build`
+  (WASM/data/worker output plus 15-entry precache) all pass.
+- Fix commit: recorded in the task handoff; it amends only Task 2 files and
+  this report.
