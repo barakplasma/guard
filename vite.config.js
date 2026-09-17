@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -20,6 +21,14 @@ const appVersion = (() => {
 
 export default defineConfig({
   base,
+  build: {
+    rollupOptions: {
+      input: {
+        app: resolve(import.meta.dirname, 'index.html'),
+        'minizinc-runner': resolve(import.meta.dirname, 'src/minizinc/worker.js'),
+      },
+    },
+  },
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
   },
@@ -32,7 +41,8 @@ export default defineConfig({
       // precaching the build output is all that offline support needs - there
       // is no API to fall back to.
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,wasm,data}'],
+        maximumFileSizeToCacheInBytes: 24 * 1024 * 1024,
         navigateFallback: 'index.html',
       },
       manifest: {

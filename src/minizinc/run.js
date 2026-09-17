@@ -1,5 +1,6 @@
 import { Model } from 'minizinc';
 import { parseProject } from './project.js';
+import { parseWorkerMessage } from './protocol.js';
 
 const finalStatuses = new Map([
   ['ALL_SOLUTIONS', 'SUCCESS'],
@@ -88,6 +89,10 @@ export async function runProject(project, input, options = {}) {
   else model.addDznString(preparedInput.value);
 
   const events = [];
+  const receive = (event) => {
+    events.push(event);
+    options.onEvent?.(event);
+  };
   const solve = model.solve({ options: { solver: validatedProject.solver, ...options.solverOptions } });
   let cancelled = false;
   const cancel = () => {
@@ -96,7 +101,7 @@ export async function runProject(project, input, options = {}) {
   };
   options.signal?.addEventListener('abort', cancel, { once: true });
   const timeout = options.timeoutMs ? setTimeout(cancel, options.timeoutMs) : null;
-  for (const type of ['solution', 'status', 'error', 'exit']) solve.on(type, (event) => events.push(event));
+  for (const type of ['solution', 'status', 'error', 'exit']) solve.on(type, receive);
 
   try {
     const result = await solve;
@@ -107,10 +112,63 @@ export async function runProject(project, input, options = {}) {
       events,
     };
   } catch (error) {
-    events.push({ type: 'error', message: error instanceof Error ? error.message : String(error) });
+    receive({ type: 'error', message: error instanceof Error ? error.message : String(error) });
     return { status: cancelled ? 'CANCELLED' : 'ERROR', solution: null, events };
   } finally {
     if (timeout) clearTimeout(timeout);
     options.signal?.removeEventListener('abort', cancel);
   }
+}
+
+function createDefaultWorker() {
+  return new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+}
+
+export function createBrowserRunner({ createWorker = createDefaultWorker, onMessage } = {}) {
+  let worker = null;
+  let active = null;
+  let nextRunId = 0;
+
+  const stop = () => {
+    if (!active) return;
+    worker.terminate();
+    const { resolve } = active;
+    active = null;
+    worker = null;
+    resolve({ status: 'CANCELLED', solution: null });
+  };
+
+  const run = (project, input = project?.input, solver = project?.solver) => {
+    const parsedProject = parseProject({ ...project, input, solver });
+    stop();
+    const runId = ++nextRunId;
+    worker = createWorker();
+
+    return new Promise((resolve) => {
+      active = { runId, resolve };
+      const finish = (result) => {
+        if (active?.runId !== runId) return;
+        active = null;
+        worker = null;
+        resolve(result);
+      };
+      worker.addEventListener('message', ({ data }) => {
+        let message;
+        try {
+          message = parseWorkerMessage(data);
+        } catch {
+          return;
+        }
+        if (message.runId !== runId) return;
+        onMessage?.(message);
+        if (message.type === 'fatal') finish({ status: 'ERROR', solution: null, message: message.message });
+        if (message.type === 'event' && message.event.type === 'result') finish({ status: message.event.status, solution: message.event.solution ?? null });
+      });
+      worker.addEventListener('error', () => finish({ status: 'ERROR', solution: null, message: 'MiniZinc worker failed' }));
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Dedicated workers do not accept a target origin.
+      worker.postMessage({ type: 'run', runId, project: parsedProject, input: parsedProject.input, solver: parsedProject.solver });
+    });
+  };
+
+  return { run, stop };
 }
